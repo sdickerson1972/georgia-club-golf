@@ -1025,7 +1025,10 @@ function renderSkinsTab(allGroups) {
       : '';
 
     // Sort by overall handicap (hardest hole first)
-    const sortedSkins = skins.slice().sort((a, b) => a.overallHdcp - b.overallHdcp);
+    // Order: eagles/birdies first, then pars won with a stroke, then everything else;
+    // within each group, lowest hole handicap (hardest hole) first
+    const skinTier = s => s.raw < s.par ? 0 : (s.raw === s.par && s.usedStroke ? 1 : 2);
+    const sortedSkins = skins.slice().sort((a, b) => skinTier(a) - skinTier(b) || a.overallHdcp - b.overallHdcp);
 
     // List all player names and groups in this nines combo
     const groupNames = [...new Set(merged.players.map(p => p.groupId).filter(Boolean))].join(', ');
