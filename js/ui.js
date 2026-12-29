@@ -69,7 +69,7 @@ function renderHome(hasActiveRound, todayGroups) {
     const holes   = groupHolesScored(g);
     rejoinRows += '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:0.5px solid var(--gray-100)">'
       + '<div>'
-      + '<div style="font-size:13px;font-weight:600">' + g.groupId + ' <span style="font-size:11px;color:var(--gray-400);font-weight:400">' + g.nine1 + '+' + g.nine2 + '</span></div>'
+      + '<div style="font-size:13px;font-weight:600">' + g.groupId + ' <span style="font-size:11px;color:var(--gray-400);font-weight:400">' + roundLabel(g.nine1, g.nine2) + '</span></div>'
       + '<div style="font-size:11px;color:var(--gray-400);margin-top:1px">' + (names||'No players') + ' · ' + holes + 'H scored</div>'
       + '</div>'
       + '<button class="btn btn-sm btn-primary" data-rejoin="' + g.groupId + '">Rejoin</button>'
@@ -140,6 +140,33 @@ function renderAdminLock() {
 }
 
 function renderAdmin(roster, todayGroups) {
+  // Course editor (built-in courses are fixed; custom ones can be edited/deleted)
+  const ec = (typeof state !== 'undefined' && state.editCourseDef) ? state.editCourseDef : null;
+  const customRows = Object.values(FULL_COURSES).map(c => {
+    return '<div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:0.5px solid var(--gray-100)">'
+      + '<span style="font-size:13px;font-weight:600">' + c.name + (c.custom ? '' : ' <span style="font-size:10px;color:var(--gray-400);font-weight:400">built-in</span>') + '</span>'
+      + (c.custom ? '<span><button class="btn btn-xs" data-course-edit="' + c.id + '">Edit</button> <button class="btn btn-xs btn-danger" data-course-del="' + c.id + '">Delete</button></span>' : '')
+      + '</div>';
+  }).join('');
+  let ecSets = '', ecTees = '';
+  if (ec) {
+    const esets = ec.sets || {};
+    ecSets = Object.keys(esets).map(k => k + ': ' + normalizeArray(esets[k]).join(' ')).join('\n');
+    ecTees = normalizeArray(ec.tees).map(t => t.name + ' | ' + t.set + ' | ' + normalizeArray((ec.yards || {})[t.name]).join(' ')).join('\n');
+  }
+  const courseAdminHtml =
+    '<div style="margin-bottom:8px">Georgia Club is the default (three nines).' + customRows + '</div>'
+    + '<div style="font-size:12px;font-weight:700;margin:10px 0 4px">' + (ec ? 'Edit course' : 'Add an 18-hole course') + '</div>'
+    + '<input type="text" id="c-name" placeholder="Course name" value="' + (ec ? ec.name : '') + '" ' + (ec ? 'readonly' : '') + ' style="margin-bottom:6px"/>'
+    + '<label class="field-label">Par, holes 1–18 (18 numbers)</label>'
+    + '<textarea id="c-par" rows="2" style="width:100%;margin-bottom:6px" placeholder="4 5 4 3 4 4 5 3 4 4 5 4 3 4 4 5 3 4">' + (ec ? normalizeArray(ec.par).join(' ') : '') + '</textarea>'
+    + '<label class="field-label">Hole handicap sets — one per line, e.g. Men: 18 16 2 …</label>'
+    + '<textarea id="c-sets" rows="3" style="width:100%;margin-bottom:6px" placeholder="Men: 18 16 2 14 10 6 8 12 4 3 5 13 17 1 11 9 15 7&#10;Ladies: 13 9 5 17 11 1 3 15 7 14 12 6 16 2 10 4 18 8">' + ecSets + '</textarea>'
+    + '<label class="field-label">Tees — one per line: Tee | handicap set name | 18 yardages</label>'
+    + '<textarea id="c-tees" rows="4" style="width:100%;margin-bottom:6px" placeholder="Gold | Men | 371 561 416 …">' + ecTees + '</textarea>'
+    + '<button class="btn btn-primary btn-sm" id="course-save">' + (ec ? 'Save Changes' : '+ Add Course') + '</button>'
+    + (ec ? ' <button class="btn btn-sm" id="course-cancel-edit">Cancel</button>' : '');
+
   const rosterRows = roster.length === 0
     ? '<p style="color:var(--gray-400);font-size:14px">No players yet. Add some below.</p>'
     : `<div class="col-headers" style="grid-template-columns:1fr 52px 96px 30px;margin-bottom:4px">
@@ -160,7 +187,7 @@ function renderAdmin(roster, todayGroups) {
     : groupEntries.map(([fbKey, group]) => {
         const players = normalizeArray(group.players);
         const label   = group.groupId || fbKey || 'Unknown';
-        const nines   = (group.nine1 && group.nine2) ? `${group.nine1} + ${group.nine2}` : 'No nines set';
+        const nines   = (group.nine1 && group.nine2) ? roundLabel(group.nine1, group.nine2) : 'No nines set';
         const isValid = group.nine1 && group.nine2 && players.length > 0;
 
         const playerRows = players.map((p, pIdx) => `
@@ -198,6 +225,10 @@ function renderAdmin(roster, todayGroups) {
       ${groupsHtml}
     </div>
     <div class="section">
+      <div class="section-label">Courses</div>
+      ${courseAdminHtml}
+    </div>
+    <div class="section">
       <div class="section-label">Add Player to Roster</div>
       <div class="input-row" style="margin-bottom:8px">
         <div class="field"><label class="field-label">Name</label><input type="text" id="new-name" placeholder="Full name"/></div>
@@ -222,6 +253,11 @@ function renderAdmin(roster, todayGroups) {
 // ── Setup screen ───────────────────────────────────────────────────────────────
 function renderSetup(state, roster) {
   const { nine1, nine2, groupId, groupPlayers, date, todayGroups } = state;
+  const courseId = state.courseId || DEFAULT_COURSE_ID;
+  const isFull = courseId !== DEFAULT_COURSE_ID;
+  const teeNames = getCourseTees(courseId);
+  const teeOptsFor = (cur) => teeNames.map(t => '<option' + (cur === t ? ' selected' : '') + '>' + t + '</option>').join('');
+  const courseOpts = getCourseList().map(c => '<option value="' + c.id + '"' + (c.id === courseId ? ' selected' : '') + '>' + c.name + '</option>').join('');
   const totalPar = (nine1 ? COURSES[nine1].par.reduce((a,b)=>a+b,0) : 0)
                  + (nine2 ? COURSES[nine2].par.reduce((a,b)=>a+b,0) : 0);
 
@@ -266,7 +302,7 @@ function renderSetup(state, roster) {
       </span>
       <input type="number" min="0" max="54" value="${p.hdcp}" data-gp="${i}" data-field="hdcp" style="height:36px;font-size:13px"/>
       <select data-gp="${i}" data-field="tee" style="height:36px;font-size:13px">
-        ${['White','Silver','Black'].map(t=>`<option ${p.tee===t?'selected':''}>${t}</option>`).join('')}
+        ${teeOptsFor(p.tee)}
       </select>
       <button class="btn btn-xs btn-danger" data-rem="${i}">✕</button>
     </div>`).join('');
@@ -325,13 +361,20 @@ function renderSetup(state, roster) {
       </div>
     </div>
 
-    <div class="section">
+    ${getCourseList().length > 1 ? `<div class="section">
+      <div class="section-label">Course</div>
+      <select id="course-select">${courseOpts}</select>
+    </div>` : ''}
+
+    ${isFull ? `<div class="section">
+      <p style="font-size:13px;color:var(--gray-600)"><strong>${roundLabel(nine1, nine2)}</strong> — 18 holes, par ${totalPar}. Pick each player's tees below.</p>
+    </div>` : `<div class="section">
       <div class="section-label">Select Two Nines to Play (tap in order)</div>
       <div class="nine-selector">
         ${['Red','Black','Silver'].map(n=>`<button class="nine-btn ${n===nine1||n===nine2?'active':''}" data-nine="${n}">${nineBtnLabel(n)}</button>`).join('')}
       </div>
       <p style="margin-top:8px;font-size:13px;color:var(--gray-600)">${summaryLine}</p>
-    </div>
+    </div>`}
 
     <div class="section">
       <div class="section-label">Add Players from Roster</div>
@@ -350,7 +393,7 @@ function renderSetup(state, roster) {
         <input type="text" id="guest-name" placeholder="Guest name" ${groupPlayers.length>=5?'disabled':''}/>
         <input type="number" id="guest-hdcp" placeholder="Hdcp" min="0" max="54" ${groupPlayers.length>=5?'disabled':''}/>
         <select id="guest-tee" ${groupPlayers.length>=5?'disabled':''}>
-          <option>White</option><option>Silver</option><option>Black</option>
+          ${teeOptsFor(getDefaultTee(courseId, 'White'))}
         </select>
       </div>
       <button class="btn btn-sm" id="add-guest" ${groupPlayers.length>=5?'disabled':''} style="background:var(--gold-pale);border-color:var(--gold);color:#7a5c00">+ Add Guest</button>
@@ -376,7 +419,7 @@ function renderSetup(state, roster) {
 // Pass nine1Name when rendering the second nine to show grand total columns
 function renderNineTable(nine, nineIdx, groupPlayers, scores, nine1Name) {
   const C = COURSES[nine];
-  const overallHdcps = C.hdcp.map(h => getOverallHdcp(nineIdx, h));
+  const overallHdcps = nineOverallHdcps(nine, nineIdx);
   const showGT = nineIdx === 1 && nine1Name && COURSES[nine1Name];
   const C1 = showGT ? COURSES[nine1Name] : null;
 
@@ -629,7 +672,7 @@ function renderScoring(state) {
     <div class="header-row">
       <div>
         <h1>${groupId}</h1>
-        <p>${nine1} + ${nine2} — ${date} <button id="edit-nines-btn" style="background:rgba(255,255,255,0.12);color:rgba(255,255,255,0.85);border:1px solid rgba(255,255,255,0.25);border-radius:20px;font-size:11px;padding:2px 8px;cursor:pointer;margin-left:6px">Edit nines</button></p>
+        <p>${roundLabel(nine1, nine2)} — ${date} ${isFullCourseNine(nine1) ? '' : '<button id="edit-nines-btn" style="background:rgba(255,255,255,0.12);color:rgba(255,255,255,0.85);border:1px solid rgba(255,255,255,0.25);border-radius:20px;font-size:11px;padding:2px 8px;cursor:pointer;margin-left:6px">Edit nines</button>'}</p>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
         <button class="btn btn-sm" id="save-btn" style="background:rgba(255,255,255,0.15);color:#fff;border-color:rgba(255,255,255,0.3)">Save</button>
@@ -753,10 +796,7 @@ function renderGroupScorecard(group) {
   if (!COURSES[nine1] || !COURSES[nine2]) return '<p>Unknown course.</p>';
 
   const nines = [nine1, nine2];
-  const overallHdcps = [
-    COURSES[nine1].hdcp.map(h => getOverallHdcp(0, h)),
-    COURSES[nine2].hdcp.map(h => getOverallHdcp(1, h))
-  ];
+  const overallHdcps = [nineOverallHdcps(nine1, 0), nineOverallHdcps(nine2, 1)];
 
   const tables = nines.map((nine, nineIdx) => {
     const C = COURSES[nine];
@@ -948,7 +988,7 @@ function showGroupModal(group) {
               ? `<span style="font-size:11px;font-weight:500;color:var(--gray-400);margin-left:6px;background:var(--gray-100);padding:2px 7px;border-radius:20px">Complete</span>`
               : ''}
           </div>
-          <div style="font-size:12px;color:var(--gray-400)">${group.nine1} + ${group.nine2}</div>
+          <div style="font-size:12px;color:var(--gray-400)">${roundLabel(group.nine1, group.nine2)}</div>
         </div>
         <button id="close-modal" style="
           width:32px;height:32px;border-radius:50%;border:1.5px solid var(--gray-200);
@@ -1006,7 +1046,7 @@ function renderSkinsTab(allGroups) {
 
     return `
       <div class="skins-group-header">
-        ${merged.nine1} + ${merged.nine2}
+        ${roundLabel(merged.nine1, merged.nine2)}
         <span style="font-weight:400;text-transform:none;font-size:11px;margin-left:6px;color:var(--gray-400)">${groupNames}</span>
         ${summaryStr ? `<div style="font-size:11px;font-weight:400;text-transform:none;margin-top:2px">${summaryStr}</div>` : ''}
       </div>

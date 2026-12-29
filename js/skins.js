@@ -55,6 +55,8 @@ function computeSkins(mergedGroup) {
   if (!players || players.length < 2) return [];
 
   const { pars, hdcps } = getRoundArrays(nine1, nine2);
+  // Per-player hole handicaps (tee-specific on 18-hole courses)
+  const playerHdcps = players.map(p => getPlayerHoleHdcps(nine1, nine2, p.tee));
   const skins = [];
 
   pars.forEach((par, hIdx) => {
@@ -62,7 +64,7 @@ function computeSkins(mergedGroup) {
       const playerScores = scores[gIdx] || scores[String(gIdx)] || {};
       const raw = parseInt(playerScores[hIdx] ?? playerScores[String(hIdx)]) || 0;
       if (!raw) return null;
-      const hasStroke = playerGetsStroke(p.hdcp, hdcps[hIdx]);
+      const hasStroke = playerGetsStroke(p.hdcp, playerHdcps[gIdx][hIdx]);
       const net = raw - (hasStroke ? 1 : 0);
       return { raw, net, hasStroke, name: p.name, groupId: p.groupId, gIdx };
     });
@@ -71,7 +73,7 @@ function computeSkins(mergedGroup) {
     if (holeData.some(d => d === null)) return;
 
     const overallHdcp = hdcps[hIdx];
-    const nineLabel   = hIdx < 9 ? nine1 : nine2;
+    const nineLabel   = nineShort(hIdx < 9 ? nine1 : nine2);
     const minRaw      = Math.min(...holeData.map(d => d.raw));
 
     // Step 1 — find all players tied at the best raw score

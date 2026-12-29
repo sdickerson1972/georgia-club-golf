@@ -3,6 +3,7 @@ const state = {
   screen: 'home',
   adminUnlocked: false,
   date: todayStr(),
+  courseId: 'georgia',
   nine1: 'Red', nine2: 'Black',
   groupId: 'Group 1',
   groupPlayers: [],
@@ -47,6 +48,7 @@ function loadSession() {
     state.date         = s.date;
     state.nine1        = s.nine1;
     state.nine2        = s.nine2;
+    state.courseId     = courseIdOfNine(s.nine1);
     state.groupId      = s.groupId;
     state.groupPlayers = s.groupPlayers || [];
     state.scores       = s.scores || {};
@@ -78,6 +80,19 @@ const FB = {
     try {
       await window._dbSet(window._dbRef(window._db, 'roster/' + idx + '/hdcp'), hdcp);
     } catch (e) { console.warn('Default handicap update failed', e); }
+  },
+  async loadCourses() {
+    try {
+      const snap = await window._dbGet(window._dbRef(window._db, 'courses'));
+      if (!snap.exists()) return;
+      Object.values(snap.val()).forEach(def => { try { registerFullCourse(def); } catch (e) { console.warn('Bad course', e); } });
+    } catch (e) { console.warn('Could not load courses:', e); }
+  },
+  async saveCourse(def) {
+    await window._dbSet(window._dbRef(window._db, 'courses/' + def.id), def);
+  },
+  async deleteCourse(id) {
+    await window._dbSet(window._dbRef(window._db, 'courses/' + id), null);
   },
   async loadRoster() {
     const snap = await window._dbGet(window._dbRef(window._db, FB.rosterKey()));
@@ -169,6 +184,7 @@ function attachListeners() {
   // ── Home ────────────────────────────────────────────────────────────────────
   on('btn-score', 'click', async () => {
     stopLbListener();
+    if (state.groupPlayers.length === 0) { state.courseId = DEFAULT_COURSE_ID; state.nine1 = 'Red'; state.nine2 = 'Black'; }
     // Load today's groups so we can filter out already-assigned players and groups
     try { state.todayGroups = await FB.loadGroups(state.date); } catch(e) { state.todayGroups = {}; }
     // Auto-assign first available group name if current is already taken
@@ -212,6 +228,7 @@ function attachListeners() {
       state.groupPlayers = [];
       state.scores = {};
       state.groupId = 'Group 1';
+      state.courseId = DEFAULT_COURSE_ID; state.nine1 = 'Red'; state.nine2 = 'Black';
       // Refresh groups from Firebase so Rejoin panel shows correctly
       try {
         state.todayGroups = await FB.loadGroups(todayStr());
@@ -239,6 +256,7 @@ function attachListeners() {
       state.groupId      = group.groupId;
       state.nine1        = group.nine1;
       state.nine2        = group.nine2;
+      state.courseId     = courseIdOfNine(group.nine1);
       state.groupPlayers = players;
       state.date         = todayStr();
 
@@ -405,6 +423,92 @@ function attachListeners() {
     try { state.todayGroups = await FB.loadGroups(state.date); } catch(ex) { state.todayGroups = {}; }
     render();
   });
+  on('course-select', 'change', e => {
+    const id = e.target.value;
+    state.courseId = id;
+    if (id === DEFAULT_COURSE_ID) { state.nine1 = 'Red'; state.nine2 = 'Black'; }
+    else { state.nine1 = nineKey(id, 0); state.nine2 = nineKey(id, 1); }
+    state.groupPlayers.forEach(p => { p.tee = getDefaultTee(id, p.tee); });
+    saveSession();
+    render();
+  });
+
+  // ── Admin: custom courses ──────────────────────────────────────────────────
+  function parseNums(txt) { return (String(txt || '').match(/\d+/g) || []).map(Number); }
+  function teeColorFor(name) {
+    const n = name.toLowerCase();
+    const map = [['black','#212121'],['white','#bdbdbd'],['gold','#f2c200'],['blue','#1565c0'],['red','#c62828'],
+                 ['green','#2e7d32'],['silver','#9e9e9e'],['bronze','#b0763a'],['combo','#7cb342'],['orange','#ef6c00']];
+    for (let i = 0; i < map.length; i++) if (n.indexOf(map[i][0]) >= 0) return map[i][1];
+    return '#78909c';
+  }
+  const safeKey = s => String(s).trim().replace(/[.#$\[\]\/]/g, '-');
+
+  on('course-save', 'click', async () => {
+    if (!window._auth?.currentUser) { showToast('Not signed in — unlock admin first'); return; }
+    const name = (document.getElementById('c-name')?.value || '').trim();
+    if (!name) { showToast('Enter a course name'); return; }
+    const par = parseNums(document.getElementById('c-par')?.value);
+    if (par.length !== 18) { showToast('Par needs 18 numbers (found ' + par.length + ')'); return; }
+    const sets = {};
+    const setLines = (document.getElementById('c-sets')?.value || '').split('\n').map(l => l.trim()).filter(Boolean);
+    for (let i = 0; i < setLines.length; i++) {
+      const idx = setLines[i].indexOf(':');
+      if (idx < 1) { showToast('Hole handicap line ' + (i+1) + ' needs "Name: 18 numbers"'); return; }
+      const sname = safeKey(setLines[i].slice(0, idx));
+      const nums = parseNums(setLines[i].slice(idx + 1));
+      const sorted = nums.slice().sort((x, y) => x - y).join(',');
+      if (nums.length !== 18 || sorted !== Array.from({length:18}, (_, k) => k + 1).join(',')) {
+        showToast('"' + sname + '" must list each of 1–18 exactly once'); return;
+      }
+      sets[sname] = nums;
+    }
+    if (Object.keys(sets).length === 0) { showToast('Add at least one hole handicap line'); return; }
+    const tees = [], yards = {};
+    const teeLines = (document.getElementById('c-tees')?.value || '').split('\n').map(l => l.trim()).filter(Boolean);
+    for (let i = 0; i < teeLines.length; i++) {
+      const parts = teeLines[i].split('|');
+      if (parts.length < 3) { showToast('Tee line ' + (i+1) + ' needs "Tee | Hdcp set | 18 yardages"'); return; }
+      const tname = safeKey(parts[0]), sname = safeKey(parts[1]);
+      const y = parseNums(parts.slice(2).join(' '));
+      if (!sets[sname]) { showToast('Tee "' + tname + '": no hole handicap line named "' + sname + '"'); return; }
+      if (y.length !== 18) { showToast('Tee "' + tname + '" needs 18 yardages (found ' + y.length + ')'); return; }
+      tees.push({ name: tname, color: teeColorFor(tname), set: sname });
+      yards[tname] = y;
+    }
+    if (tees.length === 0) { showToast('Add at least one tee'); return; }
+    const id = state.editCourseId || (name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-c');
+    if (!state.editCourseId && (FULL_COURSES[id] || id === DEFAULT_COURSE_ID)) { showToast('A course with that name already exists'); return; }
+    const def = { id, name, par, sets, tees, yards, defaultTee: tees[0].name, custom: true };
+    try {
+      await FB.saveCourse(def);
+      registerFullCourse(def);
+      state.editCourseId = null; state.editCourseDef = null;
+      showToast('Course saved ✓');
+      render();
+    } catch (e) { showToast('Save failed — check Firebase rules for "courses"'); console.error(e); }
+  });
+  document.querySelectorAll('[data-course-del]').forEach(btn => btn.addEventListener('click', async () => {
+    const id = btn.dataset.courseDel;
+    const c = FULL_COURSES[id];
+    if (!c || !confirm('Delete ' + c.name + '? Past rounds on this course will no longer display.')) return;
+    try {
+      await FB.deleteCourse(id);
+      delete FULL_COURSES[id];
+      delete COURSES[nineKey(id, 0)]; delete COURSES[nineKey(id, 1)];
+      if (state.courseId === id) { state.courseId = DEFAULT_COURSE_ID; state.nine1 = 'Red'; state.nine2 = 'Black'; }
+      render();
+    } catch (e) { showToast('Delete failed — sign in via Admin'); }
+  }));
+  document.querySelectorAll('[data-course-edit]').forEach(btn => btn.addEventListener('click', () => {
+    const c = FULL_COURSES[btn.dataset.courseEdit];
+    if (!c) return;
+    state.editCourseId = c.id; state.editCourseDef = c;
+    render();
+    window.scrollTo(0, 0);
+  }));
+  on('course-cancel-edit', 'click', () => { state.editCourseId = null; state.editCourseDef = null; render(); });
+
   on('group-select', 'change', async e => {
     const newGroupId = e.target.value;
     // Release old claim and claim new group
@@ -477,7 +581,7 @@ function attachListeners() {
       render(); // refresh the list to show updated taken players
       return;
     }
-    state.groupPlayers.push({ rosterId: p.id, name: p.name, hdcp: p.hdcp, tee: p.tee });
+    state.groupPlayers.push({ rosterId: p.id, name: p.name, hdcp: p.hdcp, tee: getDefaultTee(state.courseId, p.tee) });
     saveSession();
     render();
   });
@@ -849,6 +953,7 @@ async function boot() {
 
   const tryBoot = async () => {
     try {
+      await FB.loadCourses();
       state.roster = await FB.loadRoster() || [];
       if (!Array.isArray(state.roster)) {
         state.roster = Object.values(state.roster);
