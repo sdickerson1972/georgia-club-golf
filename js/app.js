@@ -67,6 +67,18 @@ const FB = {
   async saveRoster(roster) {
     await window._dbSet(window._dbRef(window._db, FB.rosterKey()), roster);
   },
+  async updateDefaultHdcp(rosterId, hdcp) {
+    if (rosterId === null || rosterId === undefined) return;
+    const list = normalizeArray(state.roster);
+    const idx = list.findIndex(r => r && r.id === rosterId);
+    if (idx < 0) return;
+    if (list[idx].hdcp === hdcp) return;
+    list[idx].hdcp = hdcp;
+    state.roster = list;
+    try {
+      await window._dbSet(window._dbRef(window._db, 'roster/' + idx + '/hdcp'), hdcp);
+    } catch (e) { console.warn('Default handicap update failed', e); }
+  },
   async loadRoster() {
     const snap = await window._dbGet(window._dbRef(window._db, FB.rosterKey()));
     return snap.exists() ? snap.val() : [];
@@ -479,6 +491,7 @@ function attachListeners() {
       const i = parseInt(e.target.dataset.gp), f = e.target.dataset.field;
       state.groupPlayers[i][f] = f === 'hdcp' ? parseInt(e.target.value) || 0 : e.target.value;
       saveSession();
+      if (f === 'hdcp') FB.updateDefaultHdcp(state.groupPlayers[i].rosterId, state.groupPlayers[i].hdcp);
     });
   });
   document.querySelectorAll('[data-nine]').forEach(btn => btn.addEventListener('click', () => {
@@ -528,6 +541,7 @@ function attachListeners() {
     window._setupRefreshTimer = null;
     state.scores = {};
     saveSession();
+    state.groupPlayers.forEach(p => { if (!p.isGuest) FB.updateDefaultHdcp(p.rosterId, p.hdcp); });
     state.screen = 'scoring'; render();
   });
 
